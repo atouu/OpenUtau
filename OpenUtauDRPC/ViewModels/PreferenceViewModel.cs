@@ -11,9 +11,36 @@ namespace OpenUtauDRPC.ViewModels {
 
         [Reactive] private string _selectedSinger;
         [Reactive] private string _selectedSingerIconUrl;
+        [Reactive] private string _imgBBApiKey;
+        [Reactive] private bool _enableImgBB;
+        [Reactive] private bool _useImgBBApiKey;
 
         public PreferencesViewModel() {
-            ApplicationId = Preferences.Default.ApplicationId;
+            _applicationId = Preferences.Default.ApplicationId;
+            _enableImgBB = Preferences.Default.EnableImgBB;
+            _useImgBBApiKey = Preferences.Default.UseImgBBApiKey;
+            _imgBBApiKey = Preferences.Default.ImgBBApiKey;
+
+            this.WhenAnyValue(vm => vm.EnableImgBB)
+                .Subscribe(enableImgBB => {
+                    Preferences.Default.EnableImgBB = enableImgBB;
+                    Preferences.Save();
+                });
+            this.WhenAnyValue(vm => vm.UseImgBBApiKey)
+                .Subscribe(useImgBBApiKey => {
+                    Preferences.Default.UseImgBBApiKey = useImgBBApiKey;
+                    Preferences.Save();
+                });
+            this.WhenAnyValue(vm => vm.ImgBBApiKey)
+                .Subscribe(imgBBApiKey => {
+                    Preferences.Default.ImgBBApiKey = imgBBApiKey;
+                    Preferences.Save();
+                });
+            this.WhenAnyValue(vm => vm.ApplicationId)
+                .Subscribe(applicationId => {
+                    Preferences.Default.ApplicationId = applicationId;
+                    Preferences.Save();
+                });
         }
 
         public void Add() {

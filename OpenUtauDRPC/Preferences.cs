@@ -50,6 +50,9 @@ namespace OpenUtauDRPC {
         [Serializable]
         public class SerializablePreferences {
             public string ApplicationId = "1462124130966048822";
+            public bool EnableImgBB = false;
+            public bool UseImgBBApiKey = false;
+            public string ImgBBApiKey = string.Empty;
             public Dictionary<string, string> SingerIconUrls = new() {
                 {"Pumpking the Testloid", "https://static.vocadb.net/img/Artist/additionalOrig/1758.jpg"}
             };

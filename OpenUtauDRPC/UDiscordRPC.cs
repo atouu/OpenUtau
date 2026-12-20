@@ -1,3 +1,5 @@
+using System.Drawing.Imaging;
+using Avalonia.Media.Imaging;
 using DiscordRPC;
 using OpenUtau.Core;
 using OpenUtau.Core.Ustx;
@@ -5,8 +7,12 @@ using OpenUtau.Core.Ustx;
 namespace OpenUtauDRPC {
     public class UDiscordRPC : ICmdSubscriber {
 
+        private const string OpenUtauIcon = "https://raw.githubusercontent.com/stakira/OpenUtau/refs/heads/pages/docs/assets/images/openutau.png";
+        private const string OpenUtauSite = "https://openutau.com/";
+
         private int currentTrack = -1;
-        public DiscordRpcClient client;
+        private readonly DiscordRpcClient client;
+        private CancellationTokenSource? cts;
 
         public UDiscordRPC() {
             client = new DiscordRpcClient(Preferences.Default.ApplicationId);
@@ -15,35 +21,60 @@ namespace OpenUtauDRPC {
 
             client.SetPresence(new RichPresence() {
                 Assets = new Assets() {
-                    LargeImageKey = "https://raw.githubusercontent.com/stakira/OpenUtau/refs/heads/pages/docs/assets/images/openutau.png",
+                    LargeImageKey = OpenUtauIcon,
                     LargeImageText = "OpenUtau"
                 },
                 Buttons = [
-                    new() { Label = "Visit OpenUtau", Url = "https://openutau.com/" }
+                    new() { Label = "Visit OpenUtau", Url = OpenUtauSite }
                 ]
             });
 
             UpdateProject(DocManager.Inst.Project);
         }
 
-        private void UpdateSinger(USinger singer) {
-            if (Preferences.Default.SingerIconUrls.TryGetValue(singer.Name, out var iconUrl)) {
-                client.UpdateSmallAsset(iconUrl, singer.Name);
-            } else {
-                client.UpdateSmallAsset("https://raw.githubusercontent.com/stakira/OpenUtau/refs/heads/pages/docs/assets/images/openutau.png", singer.Name);
-            }
+        private async void UpdateSinger(USinger singer) {
+            client.UpdateSmallAsset(OpenUtauIcon, singer.Name);
+            _ = Task.Run(async () => {
+                var iconUrl = Preferences.Default.SingerIconUrls.GetValueOrDefault(singer.Name);
+                if (iconUrl != null) {
+                    if (Preferences.Default.EnableImgBB) {
+                        var queueName = singer.Name;
+                        try {
+                            ResetAvatarUpload();
+                            using FileStream fs = File.OpenRead(singer.Avatar);
+                            using Bitmap bmp = Bitmap.DecodeToHeight(fs, 50);
+                            using MemoryStream png = new MemoryStream();
+                            cts?.Token.ThrowIfCancellationRequested();
+                            bmp.Save(png, new JpegBitmapEncoderOptions());
+                            iconUrl = await ImgBB.Upload(png);
+                            cts?.Token.ThrowIfCancellationRequested();
+
+                            Preferences.Default.SingerIconUrls[queueName] = iconUrl;
+                            Preferences.Save();
+                        } catch {
+                            client.UpdateSmallAsset(OpenUtauIcon, queueName);
+                        }
+                    }
+                    client.UpdateSmallAsset(iconUrl, singer.Name);
+                }
+            });
             UpdateSingerButton(singer.Web);
+        }
+
+        private void ResetAvatarUpload() {
+            cts?.Cancel();
+            cts?.Dispose();
+            cts = new();
         }
 
         private void UpdateSingerButton(string site) {
             if (string.IsNullOrEmpty(site)) {
                 client.UpdateButtons([
-                    new() { Label = "Visit OpenUtau", Url = "https://openutau.com/" }
+                    new() { Label = "Visit OpenUtau", Url = OpenUtauSite }
                 ]);
             } else {
-
                 client.UpdateButtons([
-                    new() { Label = "Visit OpenUtau", Url = "https://openutau.com/" },
+                    new() { Label = "Visit OpenUtau", Url = OpenUtauSite },
                     new() { Label = "Visit Singer Website", Url = $"{new UriBuilder(site).Uri}" }
                 ]);
             }
@@ -69,7 +100,7 @@ namespace OpenUtauDRPC {
                 }
             } else if (cmd is TrackChangeSingerCommand singerChange) {
                 if (currentTrack != -1 && currentTrack == singerChange.track.TrackNo) {
-                    UpdateSinger(singerChange.track.Singer);
+                    UpdateSinger(singerChange.project.tracks[currentTrack].Singer);
                 }
             } else if (cmd is LoadProjectNotification loadProject) {
                 UpdateProject(loadProject.project);
