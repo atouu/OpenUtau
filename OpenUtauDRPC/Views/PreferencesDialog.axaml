@@ -12,7 +12,7 @@
                 <TextBox Grid.Column="1" Margin="0" Text="{Binding ApplicationId}"/>
             </Grid>
             <Grid>
-                <TextBlock Text="Enable ImgBB" HorizontalAlignment="Left"
+                <TextBlock Text="Upload Icons to ImgBB" HorizontalAlignment="Left"
                         VerticalAlignment="Center" />
                 <ToggleSwitch IsChecked="{Binding EnableImgBB}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
