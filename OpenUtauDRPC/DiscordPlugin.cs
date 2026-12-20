@@ -1,31 +1,64 @@
 ﻿using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using OpenUtau.Core;
-using OpenUtau.Core.Editing;
-using OpenUtau.Core.Ustx;
-using OpenUtauDRPC;
+using OpenUtau.Api;
+using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia;
 using Avalonia.Controls;
-using OpenUtauDRPC.Views;
+using OpenUtau.App.Views;
+using Avalonia.VisualTree;
+using Avalonia.Styling;
+using Avalonia.Interactivity;
 
-public class DiscordPlugin : BatchEdit {
-    public string Name => "Discord Plugin Settings";
-
-    public void Run(UProject project, UVoicePart part, List<UNote> selectedNotes, DocManager docManager) {
-        var discordPref = new PreferencesDialog();
-        discordPref.Show();
+namespace OpenUtauDRPC {
+    [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
+    public class DiscordStartupAttribute : PhonemizerAttribute {
+        public DiscordStartupAttribute() : base("", "") {
+            DiscordPlugin.Initialize();
+        }
     }
 
-    [ModuleInitializer]
-    internal static void Initialize()
-    {
-        string hookPath = Assembly.GetExecutingAssembly().Location;
-        var resolver = new AssemblyDependencyResolver(hookPath);
-        AssemblyLoadContext.Default.Resolving += (context, assemblyName) => {
-            string? assemblyPath = resolver.ResolveAssemblyToPath(assemblyName);
-            return assemblyPath != null ? context.LoadFromAssemblyPath(assemblyPath) : null;
-        };
+    [DiscordStartup]
+    public class DiscordPluginLoader : DefaultPhonemizer { }
 
-        DocManager.Inst.AddSubscriber(new UDiscordRPC());
+    public static class DiscordPlugin {
+        public static void Initialize() {
+            string hookPath = Assembly.GetExecutingAssembly().Location;
+            var resolver = new AssemblyDependencyResolver(hookPath);
+            AssemblyLoadContext.Default.Resolving += (context, assemblyName) => {
+                string? assemblyPath = resolver.ResolveAssemblyToPath(assemblyName);
+                return assemblyPath != null ? context.LoadFromAssemblyPath(assemblyPath) : null;
+            };
+
+            DocManager.Inst.AddSubscriber(new UDiscordRPC());
+
+            if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime) {
+                IDisposable? insertMenu = null;
+                insertMenu = Window.WindowOpenedEvent.AddClassHandler<Window>((window, _) => {
+                    var res = Application.Current.Resources;
+                    if (window is MainWindow mainWindow
+                        && res.TryGetResource("menu.tools", ThemeVariant.Default, out var outVar)
+                        && outVar is string s)
+                    {
+                        void loaded(object? _1, RoutedEventArgs _2) {
+                            var menuItem = mainWindow.GetVisualDescendants()
+                                .OfType<MenuItem>()
+                                .FirstOrDefault(mi => mi.Header as String == s);
+                            var discordRpcSettings = new MenuItem() {
+                                Header = "Discord Preferences..."
+                            };
+                            discordRpcSettings.Click += (_, _) => {
+                                var discordPref = new OpenUtauDRPC.Views.PreferencesDialog();
+                                discordPref.ShowDialog(mainWindow);
+                            };
+                            menuItem?.Items.Add(discordRpcSettings);
+                            mainWindow.Loaded -= loaded;
+                            insertMenu?.Dispose();
+                        }
+                        mainWindow.Loaded += loaded;
+                    }
+                });
+            }
+        }
     }
 }

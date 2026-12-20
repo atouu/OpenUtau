@@ -28,8 +28,6 @@ namespace OpenUtauDRPC {
                     new() { Label = "Visit OpenUtau", Url = OpenUtauSite }
                 ]
             });
-
-            UpdateProject(DocManager.Inst.Project);
         }
 
         private async void UpdateSinger(USinger singer) {
