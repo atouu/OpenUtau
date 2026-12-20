@@ -34,9 +34,8 @@ namespace OpenUtauDRPC {
             client.UpdateSmallAsset(OpenUtauIcon, singer.Name);
             _ = Task.Run(async () => {
                 var iconUrl = Preferences.Default.SingerIconUrls.GetValueOrDefault(singer.Name);
-                if (iconUrl != null) {
+                if (iconUrl == null) {
                     if (Preferences.Default.EnableImgBB) {
-                        var queueName = singer.Name;
                         try {
                             ResetAvatarUpload();
                             using FileStream fs = File.OpenRead(singer.Avatar);
@@ -47,14 +46,14 @@ namespace OpenUtauDRPC {
                             iconUrl = await ImgBB.Upload(png);
                             cts?.Token.ThrowIfCancellationRequested();
 
-                            Preferences.Default.SingerIconUrls[queueName] = iconUrl;
+                            Preferences.Default.SingerIconUrls[singer.Name] = iconUrl;
                             Preferences.Save();
                         } catch {
-                            client.UpdateSmallAsset(OpenUtauIcon, queueName);
+                            client.UpdateSmallAsset(OpenUtauIcon, singer.Name);
                         }
                     }
-                    client.UpdateSmallAsset(iconUrl, singer.Name);
                 }
+                client.UpdateSmallAsset(iconUrl ?? OpenUtauIcon, singer.Name);
             });
             UpdateSingerButton(singer.Web);
         }
@@ -79,11 +78,11 @@ namespace OpenUtauDRPC {
         }
 
         private void UpdateProject(UProject project) {
-            string projectName = Path.GetFileName(project.FilePath);
-            if (string.IsNullOrEmpty(projectName)) {
-                projectName = project.name;
+            string name = Path.GetFileName(project.FilePath);
+            if (string.IsNullOrEmpty(name)) {
+                name = project.name;
             }
-            client.UpdateDetails($"In Project: {projectName}");
+            client.UpdateDetails($"In Project: {(name.Length <= 50 ? name : name[..50]+"...")}");
         }
 
         public void OnNext(UCommand cmd, bool isUndo) {
