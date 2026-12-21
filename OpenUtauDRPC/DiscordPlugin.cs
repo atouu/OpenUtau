@@ -30,7 +30,9 @@ namespace OpenUtauDRPC {
                 return assemblyPath != null ? context.LoadFromAssemblyPath(assemblyPath) : null;
             };
 
-            DocManager.Inst.AddSubscriber(new UDiscordRPC());
+            if (Preferences.Default.EnableDiscordRPC) {
+                DocManager.Inst.AddSubscriber(new UDiscordRPC());
+            }
 
             if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime) {
                 Window.LoadedEvent.AddClassHandler<PreferencesDialog>((window, _) => {

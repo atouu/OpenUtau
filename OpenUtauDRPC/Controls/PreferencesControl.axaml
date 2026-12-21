@@ -4,6 +4,11 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d" x:Class="OpenUtauDRPC.Controls.PreferencesControl">
     <StackPanel Spacing="5">
+        <Grid>
+            <TextBlock Text="Enable Discord RPC (Needs Restart)" HorizontalAlignment="Left"
+                    VerticalAlignment="Center" />
+            <ToggleSwitch IsChecked="{Binding EnableDiscordRPC}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+        </Grid>
         <Grid ColumnDefinitions="*,175">
             <TextBlock VerticalAlignment="Center" Text="Application ID (Needs Restart)"/>
             <TextBox Grid.Column="1" Margin="0" Text="{Binding ApplicationId}"/>

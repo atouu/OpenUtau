@@ -49,6 +49,7 @@ namespace OpenUtauDRPC {
 
         [Serializable]
         public class SerializablePreferences {
+            public bool EnableDiscordRPC = true;
             public string ApplicationId = "1462124130966048822";
             public bool EnableImgBB = false;
             public bool UseImgBBApiKey = false;

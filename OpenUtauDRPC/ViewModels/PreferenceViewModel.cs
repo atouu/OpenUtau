@@ -12,15 +12,22 @@ namespace OpenUtauDRPC.ViewModels {
         [Reactive] private string _selectedSinger;
         [Reactive] private string _selectedSingerIconUrl;
         [Reactive] private string _imgBBApiKey;
+        [Reactive] private bool _enableDiscordRPC;
         [Reactive] private bool _enableImgBB;
         [Reactive] private bool _useImgBBApiKey;
 
         public PreferencesViewModel() {
-            _applicationId = Preferences.Default.ApplicationId;
+            _enableDiscordRPC = Preferences.Default.EnableDiscordRPC;
             _enableImgBB = Preferences.Default.EnableImgBB;
+            _applicationId = Preferences.Default.ApplicationId;
             _useImgBBApiKey = Preferences.Default.UseImgBBApiKey;
             _imgBBApiKey = Preferences.Default.ImgBBApiKey;
 
+            this.WhenAnyValue(vm => vm.EnableDiscordRPC)
+                .Subscribe(enableDiscordRPC => {
+                    Preferences.Default.EnableDiscordRPC = enableDiscordRPC;
+                    Preferences.Save();
+                });
             this.WhenAnyValue(vm => vm.EnableImgBB)
                 .Subscribe(enableImgBB => {
                     Preferences.Default.EnableImgBB = enableImgBB;
