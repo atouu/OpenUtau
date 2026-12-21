@@ -43,6 +43,7 @@ namespace OpenUtauDRPC {
                     listbox?.Items.Add(listboxItem);
                     var carousel = window.FindControl<Carousel>("PageCarousel");
                     carousel?.Items.Add(new PreferencesControl());
+                    window.Height += 20;
                 });
             }
         }
