@@ -8,7 +8,7 @@ using Avalonia.Controls;
 using OpenUtau.App.Views;
 using Avalonia.VisualTree;
 using Avalonia.Styling;
-using Avalonia.Interactivity;
+using OpenUtauDRPC.Controls;
 
 namespace OpenUtauDRPC {
     [AttributeUsage(AttributeTargets.Class, AllowMultiple = false, Inherited = false)]
@@ -33,30 +33,14 @@ namespace OpenUtauDRPC {
             DocManager.Inst.AddSubscriber(new UDiscordRPC());
 
             if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime) {
-                IDisposable? insertMenu = null;
-                insertMenu = Window.WindowOpenedEvent.AddClassHandler<Window>((window, _) => {
-                    var res = Application.Current.Resources;
-                    if (window is MainWindow mainWindow
-                        && res.TryGetResource("menu.tools", ThemeVariant.Default, out var outVar)
-                        && outVar is string s)
-                    {
-                        void loaded(object? _1, RoutedEventArgs _2) {
-                            var menuItem = mainWindow.GetVisualDescendants()
-                                .OfType<MenuItem>()
-                                .FirstOrDefault(mi => mi.Header as String == s);
-                            var discordRpcSettings = new MenuItem() {
-                                Header = "Discord Preferences..."
-                            };
-                            discordRpcSettings.Click += (_, _) => {
-                                var discordPref = new OpenUtauDRPC.Views.PreferencesDialog();
-                                discordPref.ShowDialog(mainWindow);
-                            };
-                            menuItem?.Items.Add(discordRpcSettings);
-                            mainWindow.Loaded -= loaded;
-                            insertMenu?.Dispose();
-                        }
-                        mainWindow.Loaded += loaded;
-                    }
+                Window.LoadedEvent.AddClassHandler<PreferencesDialog>((window, _) => {
+                    var listbox = window.FindControl<ListBox>("DrawerList");
+                    var listboxItem = new ListBoxItem {
+                        Content = "Discord RPC"
+                    };
+                    listbox?.Items.Add(listboxItem);
+                    var carousel = window.FindControl<Carousel>("PageCarousel");
+                    carousel?.Items.Add(new PreferencesControl());
                 });
             }
         }
