@@ -6,8 +6,6 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia;
 using Avalonia.Controls;
 using OpenUtau.App.Views;
-using Avalonia.VisualTree;
-using Avalonia.Styling;
 using OpenUtauDRPC.Controls;
 
 namespace OpenUtauDRPC {

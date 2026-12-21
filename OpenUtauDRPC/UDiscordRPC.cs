@@ -1,4 +1,3 @@
-using System.Drawing.Imaging;
 using Avalonia.Media.Imaging;
 using DiscordRPC;
 using OpenUtau.Core;
