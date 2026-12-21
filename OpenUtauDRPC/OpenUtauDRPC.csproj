@@ -27,6 +27,11 @@
     <Move
       SourceFiles="$(PublishDir)\OpenUtauDRPC.dll;$(PublishDir)\DiscordRPC-NativeAOT.dll"
       DestinationFolder="$(OutputPath)/OpenUtauDRPC" />
+    <ZipDirectory
+        Condition="'$(ZipName)' != ''"
+        SourceDirectory="$(OutputPath)/OpenUtauDRPC"
+        DestinationFile="$(BaseOutputPath)$(ZipName).zip"
+        Overwrite="true" />
   </Target>
 
 </Project>
