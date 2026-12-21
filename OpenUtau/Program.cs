@@ -43,6 +43,8 @@ namespace OpenUtau.App {
                 Run(args);
                 Log.Information($"Exiting.");
             } finally {
+                PlaybackManager.Inst.CancelAllRenders();
+                Core.Execution.AppSession.Shutdown();
                 if (!OS.IsMacOS()) {
                     NetMQ.NetMQConfig.Cleanup(/*block=*/false);
                     // Cleanup() hangs on macOS https://github.com/zeromq/netmq/issues/1018
@@ -88,7 +90,7 @@ namespace OpenUtau.App {
                 });
             
             if (OS.IsLinux() && Core.Util.Preferences.Default.UseWayland) {
-                builder.UseWaylandWithFallback();
+                builder = builder.UseWaylandWithFallback();
             }
             
             return builder.With(new X11PlatformOptions {
@@ -109,8 +111,8 @@ namespace OpenUtau.App {
                     .MinimumLevel.Information()
                     .WriteTo.File(PathManager.Inst.LogFilePath, rollingInterval: RollingInterval.Day, encoding: Encoding.UTF8))
                 .WriteTo.Logger(lc => lc
-                    .MinimumLevel.ControlledBy(DebugViewModel.Sink.Inst.LevelSwitch)
-                    .WriteTo.Sink(DebugViewModel.Sink.Inst))
+                    .MinimumLevel.ControlledBy(DeveloperViewModel.Sink.Inst.LevelSwitch)
+                    .WriteTo.Sink(DeveloperViewModel.Sink.Inst))
                 .CreateLogger();
             AppDomain.CurrentDomain.UnhandledException += new UnhandledExceptionEventHandler((sender, args) => {
                 Log.Error((Exception)args.ExceptionObject, "Unhandled exception");

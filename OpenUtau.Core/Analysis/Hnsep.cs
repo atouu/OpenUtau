@@ -26,7 +26,9 @@ public class HnsepConfig {
 /// hnsep.yaml (<see cref="HnsepConfig"/>) plus the ONNX file, whose input
 /// and output are [1, 2 (re, im), n_fft/2+1, frames].
 /// </summary>
+[OnnxWorkload(WorkloadId, "HNSEP")]
 public sealed class Hnsep {
+    public const string WorkloadId = "hnsep";
     public const string PackageId = "hnsep_240512";
     const int SegmentFrames = 32;  // the network wants frames in multiples of 32
 
@@ -36,15 +38,14 @@ public sealed class Hnsep {
     readonly InferenceSession session;
     readonly HnsepConfig config;
     readonly double[] window;
-    readonly bool isCpuRunner;
+    readonly string sessionRunner;
     readonly object runLock = new object();
 
     public int SampleRate => config.sample_rate;
 
     public Hnsep(string modelPath, HnsepConfig config) {
         this.config = config;
-        session = Onnx.getInferenceSession(modelPath);
-        isCpuRunner = Onnx.IsCpuRunner();
+        session = Onnx.getInferenceSession(modelPath, WorkloadId, out sessionRunner);
         window = PeriodicHann(config.n_fft);
     }
 
@@ -78,14 +79,15 @@ public sealed class Hnsep {
     /// <summary>
     /// The harmonic part of x (same length, at <see cref="SampleRate"/>); the noise part is x minus it.
     /// Callers run it from several threads, which a CPU session allows and a GPU session
-    /// (DirectML, CoreML, ...) doesn't, so a GPU run is locked.
+    /// (DirectML, WebGPU, ...) doesn't, so a GPU run is locked.
     /// </summary>
     public float[] Harmonic(float[] x) => Separate(x, config.n_fft, config.hop_length, window, input => {
-        if (isCpuRunner) return Run(input);
+        if (sessionRunner == Onnx.CpuRunner) return Run(input);
         lock (runLock) return Run(input);
     });
 
     float[] Run(DenseTensor<float> input) {
+        using var dmlScope = Onnx.EnterSessionScope(sessionRunner);
         using var results = session.Run(new[] { NamedOnnxValue.CreateFromTensor(session.InputNames[0], input) });
         return results.First().AsTensor<float>().ToDenseTensor().Buffer.ToArray();
     }

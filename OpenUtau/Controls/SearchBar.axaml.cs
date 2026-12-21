@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using OpenUtau.App.ViewModels;
+using OpenUtau.Core;
 using OpenUtau.Core.Ustx;
 
 namespace OpenUtau.App.Controls {
@@ -18,18 +19,13 @@ namespace OpenUtau.App.Controls {
         }
 
         public void Show(NotesViewModel notesViewModel) {
+            Unsubscribe();
             viewModel = new SearchNoteViewModel(notesViewModel);
             DataContext = viewModel;
             viewModel.NoteMode = noteMode;
             //If there is a note selected, use its lyric as the search word
-            if (notesViewModel.Part != null && notesViewModel.Part.notes.Count > 0) {
-                if (notesViewModel.Selection.Count > 0) {
-                    if (notesViewModel.Selection.FirstOrDefault() is UNote note) {
-                        if (!string.IsNullOrEmpty(note.lyric)) {
-                            viewModel.SearchWord = note.lyric;
-                        }
-                    }
-                }
+            if (notesViewModel.Selection.FirstDocOrDefault() is { } note && !string.IsNullOrEmpty(note.Lyric)) {
+                viewModel.SearchWord = note.Lyric;
             }
             IsVisible = true;
             box.SelectAll();
@@ -50,9 +46,22 @@ namespace OpenUtau.App.Controls {
         }
 
         public void OnClose(object sender, RoutedEventArgs args) {
+            Hide();
+        }
+
+        void Hide() {
             IsVisible = false;
             if (viewModel != null) {
                 noteMode = viewModel.NoteMode;
+            }
+            Unsubscribe();
+        }
+
+        // Each Show() creates a new view model that subscribes to DocManager;
+        // a hidden one must stop reacting to part loads.
+        void Unsubscribe() {
+            if (viewModel != null) {
+                DocManager.Inst.RemoveSubscriber(viewModel);
             }
         }
 
@@ -77,7 +86,7 @@ namespace OpenUtau.App.Controls {
                     e.Handled = true;
                     break;
                 case Key.Escape:
-                    IsVisible = false;
+                    Hide();
                     e.Handled = true;
                     break;
                 default:

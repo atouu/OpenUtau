@@ -57,9 +57,11 @@ namespace OpenUtau.App.Views {
             Task.Run(() => {
                 Log.Information("Initializing OpenUtau.");
                 ToolsManager.Inst.Initialize();
+                // Before the singer search, so the warnings it raises can be published.
+                DocManager.Inst.Initialize(
+                    mainThread,
+                    action => Avalonia.Threading.Dispatcher.UIThread.Post(action));
                 SingerManager.Inst.Initialize();
-                DocManager.Inst.Initialize(mainThread, mainScheduler);
-                DocManager.Inst.PostOnUIThread = action => Avalonia.Threading.Dispatcher.UIThread.Post(action);
                 Log.Information("Initialized OpenUtau.");
                 InitAudio();
             }).ContinueWith(t => {

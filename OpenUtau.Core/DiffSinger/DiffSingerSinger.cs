@@ -5,13 +5,19 @@ using System.Linq;
 using System.Text;
 using K4os.Hash.xxHash;
 using OpenUtau.Classic;
+using OpenUtau.Classic.Hifisampler;
 using OpenUtau.Core.Ustx;
 using OpenUtau.Core.Util;
 using Serilog;
 using Microsoft.ML.OnnxRuntime;
 
 namespace OpenUtau.Core.DiffSinger {
+    [OnnxWorkload(
+        AcousticWorkloadId,
+        DisplayNameKey = "prefs.rendering.onnx.workload.diffsinger.acoustic",
+        FallbackName = "DiffSinger Acoustic")]
     class DiffSingerSinger : USinger {
+        public const string AcousticWorkloadId = "diffsinger.acoustic";
         public override string Id => voicebank.Id;
         public override string Name => voicebank.Name;
         public override Dictionary<string, string> LocalizedNames => voicebank.LocalizedNames;
@@ -60,6 +66,9 @@ namespace OpenUtau.Core.DiffSinger {
         /// null when it is freed — so two threads could build the same model at once, or one could
         /// go on using a model a concurrent <see cref="FreeMemory"/> had already disposed. The
         /// result was an access violation inside onnxruntime rather than a managed exception.
+        /// Enter <see cref="Onnx.EnterDmlScope"/> before taking this lock, even for a model that runs on
+        /// CPU: all the models share this lock, so a thread that skipped the scope would take the two locks in
+        /// the opposite order to one using a DirectML model, and the two could deadlock.
         /// </summary>
         public object SessionLock { get; } = new object();
         public bool HasPitchPredictor => File.Exists(Path.Join(Location, "dspitch", "dsconfig.yaml"));
@@ -186,31 +195,57 @@ namespace OpenUtau.Core.DiffSinger {
         }
 
         public InferenceSession getAcousticSession() {
+            // DirectML session creation, Run and disposal must not overlap.
+            using var dmlScope = Onnx.EnterDmlScope();
             lock (SessionLock) {
                 if (acousticSession is null) {
                     var acousticPath = Path.Combine(Location, dsConfig.acoustic);
                     var acousticBytes = File.ReadAllBytes(acousticPath);
                     acousticHash = XXH64.DigestOf(acousticBytes);
-                    acousticSession = Onnx.getInferenceSession(acousticBytes, OnnxRunnerChoice.Default);
+                    acousticSession = Onnx.getInferenceSession(acousticBytes, AcousticWorkloadId);
                 }
                 return acousticSession;
             }
         }
 
         public DsVocoder getVocoder() {
+            // DirectML session creation, Run and disposal must not overlap.
+            using var dmlScope = Onnx.EnterDmlScope();
             lock (SessionLock) {
                 if(vocoder is null) {
                     if(File.Exists(Path.Join(Location, "dsvocoder", "vocoder.yaml"))) {
+                        // Voicebank bundles its own vocoder.
                         vocoder = new DsVocoder(Path.Join(Location, "dsvocoder"));
-                        return vocoder;
+                    } else if(!string.IsNullOrEmpty(dsConfig.vocoder)) {
+                        // The author named a vocoder dependency; use it when installed.
+                        var named = Path.Combine(PathManager.Inst.DependencyPath, dsConfig.vocoder);
+                        if(File.Exists(Path.Combine(named, "vocoder.yaml"))) {
+                            vocoder = new DsVocoder(named);
+                        } else {
+                            // The named vocoder (e.g. an early "nsf_hifigan") is missing:
+                            // fall back to the universal pc-nsf-hifigan so older voicebanks
+                            // still render (and gain SHFC). If even that is absent, the install
+                            // prompt offers it instead of a stack trace.
+                            var pc = HifiVocoder.PackageId;
+                            var pcPath = Path.Combine(PathManager.Inst.DependencyPath, pc);
+                            if(File.Exists(Path.Combine(pcPath, "vocoder.yaml"))) {
+                                vocoder = new DsVocoder(pcPath);
+                            } else {
+                                throw new MissingPackageException(pc);
+                            }
+                        }
+                    } else {
+                        // No vocoder declared; keep the original "download a vocoder" hint.
+                        vocoder = new DsVocoder(Path.Combine(PathManager.Inst.DependencyPath, dsConfig.vocoder));
                     }
-                    vocoder = new DsVocoder(Path.Combine(PathManager.Inst.DependencyPath, dsConfig.vocoder));
                 }
                 return vocoder;
             }
         }
 
         public DsPitch? getPitchPredictor(){
+            // DirectML session creation, Run and disposal must not overlap.
+            using var dmlScope = Onnx.EnterDmlScope();
             lock (SessionLock) {
                 if(pitchPredictor is null) {
                     if(HasPitchPredictor){
@@ -222,6 +257,7 @@ namespace OpenUtau.Core.DiffSinger {
         }
 
         public DiffSingerSpeakerEmbedManager getSpeakerEmbedManager(){
+            using var dmlScope = Onnx.EnterDmlScope();
             lock (SessionLock) {
                 if(speakerEmbedManager is null) {
                     speakerEmbedManager = new DiffSingerSpeakerEmbedManager(dsConfig, Location);
@@ -231,6 +267,8 @@ namespace OpenUtau.Core.DiffSinger {
         }
 
         public DsVariance? getVariancePredictor(){
+            // DirectML session creation, Run and disposal must not overlap.
+            using var dmlScope = Onnx.EnterDmlScope();
             lock (SessionLock) {
                 if(variancePredictor is null) {
                     if(HasVariancePredictor){
@@ -256,8 +294,10 @@ namespace OpenUtau.Core.DiffSinger {
 
         public override void FreeMemory(){
             Log.Information($"Freeing memory for singer {Id}");
-            // The same lock the getters take, so a render already inside one of these models
-            // finishes before it is disposed instead of being left holding a freed handle.
+            // SessionLock only covers session creation, while a render may be mid-inference on a
+            // session it already holds; the DirectML scope keeps this disposal from tearing down a
+            // session that another thread is creating, running or disposing.
+            using var dmlScope = Onnx.EnterDmlScope();
             lock (SessionLock) {
                 acousticSession?.Dispose();
                 acousticSession = null;

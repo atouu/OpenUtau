@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
-using System.Threading.Tasks;
 using Microsoft.ML.OnnxRuntime;
 using Microsoft.ML.OnnxRuntime.Tensors;
 using NAudio.Wave;
@@ -59,9 +58,9 @@ namespace OpenUtau.Core.DiffSinger {
             }
         }
 
-        public bool SupportsExpression(UExpressionDescriptor descriptor) {
-            return supportedExp.Contains(descriptor.abbr) ||
-                (descriptor.abbr.StartsWith(VoiceColorHeader) && int.TryParse(descriptor.abbr.Substring(2), out int _));
+        public bool SupportsExpression(Doc.ExpressionDescriptorDoc descriptor) {
+            return supportedExp.Contains(descriptor.Abbr) ||
+                (descriptor.Abbr.StartsWith(VoiceColorHeader) && int.TryParse(descriptor.Abbr.Substring(2), out int _));
         }
 
         //Calculate the Timing layout of the RenderPhrase, 
@@ -81,7 +80,7 @@ namespace OpenUtau.Core.DiffSinger {
             };
         }
 
-        public (double HeadMs, double TailMs) PhrasePadding(USinger singer, IEnumerable<UPhoneme> phonemes) {
+        public (double HeadMs, double TailMs) PhrasePadding(USinger singer) {
             var dsSinger = singer as DiffSingerSinger;
             if (dsSinger == null) {
                 return (0, 0);
@@ -94,59 +93,59 @@ namespace OpenUtau.Core.DiffSinger {
         /// Merging is opt-in (piano roll toggle): it changes how the model sees
         /// a passage, so it stays off unless the user enables it.
         /// </summary>
-        public bool ShouldMergePhrases(UProject project, UTrack track, UPhoneme prev, UPhoneme next) {
+        public bool ShouldMergePhrases(USinger singer, WorkGraph.PhonemeDoc prev, WorkGraph.PhonemeDoc next) {
             return Preferences.Default.DiffSingerMergeNearbyPhrases
-                && IRenderer.GapOverlapsPadding(this, track, prev, next);
+                && IRenderer.GapOverlapsPadding(this, singer, prev, next);
         }
 
-        public Task<RenderResult> Render(RenderPhrase phrase, Progress progress, int trackNo, CancellationTokenSource cancellation, bool isPreRender, RenderPhraseEvents? renderEvents = null) {
-            var task = Task.Run(() => {
-                lock (lockObj) {
-                    if (cancellation.IsCancellationRequested) {
-                        return new RenderResult();
-                    }
-                    var result = Layout(phrase);
-
-                    // calculate real depth
-                    var singer = (DiffSingerSinger) phrase.singer;
-                    double depth;
-                    int steps = Preferences.Default.DiffSingerSteps;
-                    if (singer.dsConfig.useVariableDepth) {
-                        double maxDepth = singer.dsConfig.maxDepth;
-                        if (maxDepth < 0) {
-                            throw new InvalidDataException("Max depth is unset or is negative.");
-                        }
-                        depth = Math.Min(Preferences.Default.DiffSingerDepth, maxDepth);
-                    } else {
-                        depth = 1.0;
-                    }
-                    var wavName = $"ds-{phrase.hash:x16}-depth{depth:f2}-steps{steps}.wav";
-                    var wavPath = Path.Join(PathManager.Inst.CachePath, wavName);
-                    phrase.AddCacheFile(wavPath);
-                    string progressInfo = $"Track {trackNo + 1}: {this} depth={depth:f2} steps={steps} \"{string.Join(" ", phrase.phones.Select(p => p.phoneme))}\"";
-                    if (File.Exists(wavPath)) {
-                        try {
-                            using (var waveStream = Wave.OpenFile(wavPath)) {
-                                result.samples = Wave.GetSamples(waveStream.ToSampleProvider().ToMono(1, 0));
-                            }
-                        } catch (Exception e) {
-                            Log.Error(e, "Failed to read cached render, re-rendering.");
-                        }
-                    }
-                    if (result.samples == null) {
-                        result.samples = InvokeDiffsinger(phrase, depth, steps, cancellation, renderEvents);
-                        if (result.samples != null) {
-                            Wave.WriteMono16Wav(wavPath, result.samples);
-                        }
-                    }
-                    if (result.samples != null) {
-                        Renderers.ApplyDynamics(phrase, result);
-                    }
-                    progress.Complete(phrase.phones.Length, progressInfo);
-                    return result;
+        public RenderResult Render(RenderPhrase phrase, Progress progress, int trackNo, CancellationTokenSource cancellation, bool isPreRender, RenderPhraseEvents? renderEvents = null) {
+            lock (lockObj) {
+                // The static lock serializes DiffSinger renders; the DirectML scope additionally
+                // keeps them from overlapping pitch/variance work or session disposal.
+                using var dmlScope = Onnx.EnterDmlScope();
+                if (cancellation.IsCancellationRequested) {
+                    return new RenderResult();
                 }
-            });
-            return task;
+                var result = Layout(phrase);
+
+                // calculate real depth
+                var singer = (DiffSingerSinger) phrase.singer;
+                double depth;
+                int steps = Preferences.Default.DiffSingerSteps;
+                if (singer.dsConfig.useVariableDepth) {
+                    double maxDepth = singer.dsConfig.maxDepth;
+                    if (maxDepth < 0) {
+                        throw new InvalidDataException("Max depth is unset or is negative.");
+                    }
+                    depth = Math.Min(Preferences.Default.DiffSingerDepth, maxDepth);
+                } else {
+                    depth = 1.0;
+                }
+                var wavName = $"ds-{phrase.hash:x16}-depth{depth:f2}-steps{steps}.wav";
+                var wavPath = Path.Join(PathManager.Inst.CachePath, wavName);
+                phrase.AddCacheFile(wavPath);
+                string progressInfo = $"Track {trackNo + 1}: {this} depth={depth:f2} steps={steps} \"{string.Join(" ", phrase.phones.Select(p => p.phoneme))}\"";
+                if (File.Exists(wavPath)) {
+                    try {
+                        using (var waveStream = Wave.OpenFile(wavPath)) {
+                            result.samples = Wave.GetSamples(waveStream.ToSampleProvider().ToMono(1, 0));
+                        }
+                    } catch (Exception e) {
+                        Log.Error(e, "Failed to read cached render, re-rendering.");
+                    }
+                }
+                if (result.samples == null) {
+                    result.samples = InvokeDiffsinger(phrase, depth, steps, cancellation, renderEvents);
+                    if (result.samples != null) {
+                        Wave.WriteMono16Wav(wavPath, result.samples);
+                    }
+                }
+                if (result.samples != null) {
+                    Renderers.ApplyDynamics(phrase, result);
+                }
+                progress.Complete(phrase.phones.Length, progressInfo);
+                return result;
+            }
         }
         /*result format: 
         result.samples: Rendered audio, float[]
@@ -394,8 +393,8 @@ namespace OpenUtau.Core.DiffSinger {
                         varianceResult.headFrames, varianceResult.tailFrames,
                         headFrames, tailFrames,
                         varianceResult.frameMs, frameMs);
-                    var energy = predictedEnergy.Zip(userEnergy, varianceDeltaFunctions[ENE])
-                        .Select(x => Math.Clamp(x, -96f, 0f)).ToArray();
+                    var energy = predictedEnergy.Zip(userEnergy, (p, u) => DiffSingerUtils.ApplyVarianceDelta(ENE, p, u))
+                        .ToArray();
                     acousticInputs.Add(NamedOnnxValue.CreateFromTensor("energy",
                         new DenseTensor<float>(energy, new int[] { energy.Length })
                         .Reshape(new int[] { 1, energy.Length })));
@@ -413,8 +412,9 @@ namespace OpenUtau.Core.DiffSinger {
                         varianceResult.headFrames, varianceResult.tailFrames,
                         headFrames, tailFrames,
                         varianceResult.frameMs, frameMs);
-                    var breathiness = predictedBreathiness.Zip(userBreathiness, varianceDeltaFunctions[Format.Ustx.BREC])
-                        .Select(x => Math.Clamp(x, -96f, 0f)).ToArray();
+                    var breathiness = predictedBreathiness.Zip(userBreathiness,
+                            (p, u) => DiffSingerUtils.ApplyVarianceDelta(Format.Ustx.BREC, p, u))
+                        .ToArray();
                     acousticInputs.Add(NamedOnnxValue.CreateFromTensor("breathiness",
                         new DenseTensor<float>(breathiness, new int[] { breathiness.Length })
                         .Reshape(new int[] { 1, breathiness.Length })));
@@ -432,8 +432,9 @@ namespace OpenUtau.Core.DiffSinger {
                         varianceResult.headFrames, varianceResult.tailFrames,
                         headFrames, tailFrames,
                         varianceResult.frameMs, frameMs);
-                    var voicing = predictedVoicing.Zip(userVoicing, varianceDeltaFunctions[Format.Ustx.VOIC])
-                        .Select(x => Math.Clamp(x, -96f, 0f)).ToArray();
+                    var voicing = predictedVoicing.Zip(userVoicing,
+                            (p, u) => DiffSingerUtils.ApplyVarianceDelta(Format.Ustx.VOIC, p, u))
+                        .ToArray();
                     acousticInputs.Add(NamedOnnxValue.CreateFromTensor("voicing",
                         new DenseTensor<float>(voicing, new int[] { voicing.Length })
                         .Reshape(new int[] { 1, voicing.Length })));
@@ -451,8 +452,9 @@ namespace OpenUtau.Core.DiffSinger {
                         varianceResult.headFrames, varianceResult.tailFrames,
                         headFrames, tailFrames,
                         varianceResult.frameMs, frameMs);
-                    var tension = predictedTension.Zip(userTension, varianceDeltaFunctions[Format.Ustx.TENC])
-                        .Select(x => Math.Clamp(x, -10f, 10f)).ToArray();
+                    var tension = predictedTension.Zip(userTension,
+                            (p, u) => DiffSingerUtils.ApplyVarianceDelta(Format.Ustx.TENC, p, u))
+                        .ToArray();
                     acousticInputs.Add(NamedOnnxValue.CreateFromTensor("tension",
                         new DenseTensor<float>(tension, new int[] { tension.Length })
                         .Reshape(new int[] { 1, tension.Length })));
@@ -537,9 +539,10 @@ namespace OpenUtau.Core.DiffSinger {
             if (!singer.HasPitchPredictor) {
                 throw new Exception("This singer has no pitch predictor.");
             }
-            var pitchPredictor = singer.getPitchPredictor()!;
+            using var dmlScope = Onnx.EnterDmlScope();
+            // Use the reference inside SessionLock so a concurrent FreeMemory cannot dispose it first.
             lock (singer.SessionLock) {
-                return pitchPredictor.Process(phrase, pitchSteps, fastRealtime);
+                return singer.getPitchPredictor()!.Process(phrase, pitchSteps, fastRealtime);
             }
         }
 
@@ -562,32 +565,49 @@ namespace OpenUtau.Core.DiffSinger {
             if (!singer.HasPitchPredictor) {
                 throw new Exception("This singer has no pitch predictor.");
             }
-            var pitchPredictor = singer.getPitchPredictor()!;
-            var noteRelativePositions = new int[phrase.notes.Length];
-            for (int i = 0; i < phrase.notes.Length; i++) {
-                noteRelativePositions[i] = phrase.notes[i].position;
-            }
-            var retakeNoteIndexes = DiffSingerRetake.MapSelectedPositionsToNoteIndexes(
+            using var dmlScope = Onnx.EnterDmlScope();
+            // Retake only makes sense for notes that own frames in the pitch
+            // timeline. A failed note is still in phrase.notes (as pitch context),
+            // but it is excluded from the model's note sequence, so selecting it
+            // must not produce an all-false retake mask.
+            var includedNotes = DiffSingerUtils.NotesForPitch(phrase);
+            var noteRelativePositions = includedNotes.Select(note => note.position).ToArray();
+            var includedRetakeIndexes = DiffSingerRetake.MapSelectedPositionsToNoteIndexes(
                 phrase.position, noteRelativePositions, selectedNotePositions);
-            if (retakeNoteIndexes.Count == 0 || retakeNoteIndexes.Count == phrase.notes.Length) {
-                lock (singer.SessionLock) {
+            // Use the reference inside SessionLock so a concurrent FreeMemory cannot dispose it first.
+            lock (singer.SessionLock) {
+                var pitchPredictor = singer.getPitchPredictor()!;
+                if (selectedNotePositions == null || selectedNotePositions.Count == 0
+                    || includedRetakeIndexes.Count == includedNotes.Length) {
                     return pitchPredictor.Process(phrase, pitchSteps, fastRealtime);
                 }
-            }
-            var frameMs = pitchPredictor.FrameMs;
-            int headFrames = DiffSingerUtils.headFrames;
-            int tailFrames = DiffSingerUtils.tailFrames;
-            var ph_dur = DiffSingerUtils.PaddedPhoneDurations(phrase, frameMs, headFrames, tailFrames);
-            int totalFrames = ph_dur.Sum();
-            var existingPitch = DiffSingerUtils.SampleCurve(phrase, phrase.pitches, 0, frameMs, totalFrames, headFrames, tailFrames,
-                x => x * 0.01).Select(f => (float)f).ToArray();
-            lock (singer.SessionLock) {
+                if (includedRetakeIndexes.Count == 0) {
+                    // Only notes without a pitch timeline segment are selected.
+                    return null;
+                }
+                var retakeNoteIndexes = new HashSet<int>();
+                for (int i = 0; i < includedNotes.Length; ++i) {
+                    if (includedRetakeIndexes.Contains(i)) {
+                        retakeNoteIndexes.Add(Array.IndexOf(phrase.notes, includedNotes[i]));
+                    }
+                }
+                var frameMs = pitchPredictor.FrameMs;
+                int headFrames = DiffSingerUtils.headFrames;
+                int tailFrames = DiffSingerUtils.tailFrames;
+                var ph_dur = DiffSingerUtils.PaddedPhoneDurations(phrase, frameMs, headFrames, tailFrames);
+                int totalFrames = ph_dur.Sum();
+                var existingPitch = DiffSingerUtils.SampleCurve(phrase, phrase.pitches, 0, frameMs, totalFrames, headFrames, tailFrames,
+                    x => x * 0.01).Select(f => (float)f).ToArray();
                 return pitchPredictor.Process(phrase, pitchSteps, fastRealtime, retakeNoteIndexes, existingPitch);
             }
         }
 
         public void ScheduleRealCurveRefresh(UProject project, UVoicePart part, UCommand command) {
             DiffSingerRealCurveScheduler.TrySchedule(project, part, command);
+        }
+
+        public void ScheduleRealCurveRefresh(Doc.ProjectDoc doc, Guid partId, UCommand command) {
+            DiffSingerRealCurveScheduler.TrySchedule(doc, partId, command);
         }
 
         public List<RenderRealCurveResult> LoadRenderedRealCurves(RenderPhrase phrase) {
@@ -598,9 +618,10 @@ namespace OpenUtau.Core.DiffSinger {
             if (!singer.HasVariancePredictor) {
                 return new List<RenderRealCurveResult>(0);
             }
-            var variancePredictor = singer.getVariancePredictor()!;
+            using var dmlScope = Onnx.EnterDmlScope();
+            // Use the reference inside SessionLock so a concurrent FreeMemory cannot dispose it first.
             lock (singer.SessionLock) {
-                var result = variancePredictor.Process(phrase);
+                var result = singer.getVariancePredictor()!.Process(phrase);
                 return BuildRenderedRealCurves(phrase, result);
             }
         }
@@ -665,54 +686,25 @@ namespace OpenUtau.Core.DiffSinger {
             return realCurves;
         }
 
-        public UExpressionDescriptor[] GetSuggestedExpressions(USinger singer, URenderSettings renderSettings) {
-            var result = new List<UExpressionDescriptor> {
+        public Doc.ExpressionDescriptorDoc[] GetSuggestedExpressions(USinger singer, URenderSettings renderSettings) {
+            var result = new List<Doc.ExpressionDescriptorDoc> {
                 //velocity
-                new UExpressionDescriptor{
-                    name="velocity (curve)",
-                    abbr=VELC,
-                    type=UExpressionType.Curve,
-                    min=0,
-                    max=200,
-                    defaultValue=100,
-                    isFlag=false,
-                },
+                Doc.ExpressionDescriptorDoc.CreateCurve("velocity (curve)", VELC, 0, 200, 100),
                 //energy
-                new UExpressionDescriptor{
-                    name="energy (curve)",
-                    abbr=ENE,
-                    type=UExpressionType.Curve,
-                    min=-100,
-                    max=100,
-                    defaultValue=0,
-                    isFlag=false,
-                },
+                Doc.ExpressionDescriptorDoc.CreateCurve("energy (curve)", ENE, -100, 100, 0),
                 //expressiveness
-                new UExpressionDescriptor {
-                    name = "pitch expressiveness (curve)",
-                    abbr = PEXP,
-                    type = UExpressionType.Curve,
-                    min = 0,
-                    max = 100,
-                    defaultValue = 100,
-                    isFlag = false
-                },
+                Doc.ExpressionDescriptorDoc.CreateCurve("pitch expressiveness (curve)", PEXP, 0, 100, 100),
             };
             //speakers
             var dsSinger = singer as DiffSingerSinger;
-            if(dsSinger!=null && dsSinger.dsConfig.speakers != null) {
+            if (dsSinger != null && dsSinger.dsConfig.speakers != null) {
                 result.AddRange(Enumerable.Zip(
                     dsSinger.Subbanks,
                     Enumerable.Range(1, dsSinger.Subbanks.Count),
-                    (subbank,index)=>new UExpressionDescriptor {
-                        name=$"voice color {subbank.Color}",
-                        abbr=VoiceColorHeader+index.ToString("D2"),
-                        type=UExpressionType.Curve,
-                        min=0,
-                        max=100,
-                        defaultValue=0,
-                        isFlag=false,
-                    }));
+                    (subbank, index) => Doc.ExpressionDescriptorDoc.CreateCurve(
+                        $"voice color {subbank.Color}",
+                        VoiceColorHeader + index.ToString("D2"),
+                        0, 100, 0)));
             }
 
             return result.ToArray();

@@ -30,9 +30,11 @@ namespace OpenUtau.Core {
             Directory.CreateDirectory(PathManager.Inst.SingersPath);
             var stopWatch = Stopwatch.StartNew();
             var oldSingers = Singers.Values.ToList();
-            var singers = ClassicSingerLoader.FindAllSingers()
+            var found = ClassicSingerLoader.FindAllSingers()
                 .Concat(Vogen.VogenSingerLoader.FindAllSingers())
-                .Distinct();
+                .ToList();
+            // Singers with the same id are equal (see USinger.Equals), so this keeps the first.
+            var singers = found.Distinct();
             Singers = singers
                 .ToLookup(s => s.Id)
                 .ToDictionary(g => g.Key, g => g.First());
@@ -44,10 +46,21 @@ namespace OpenUtau.Core {
             }
             stopWatch.Stop();
             Log.Information($"Search all singers: {stopWatch.Elapsed}");
+            // The id is the folder path relative to its singers root, so same-named
+            // folders under different roots collide and only the first one is used.
+            foreach (var duplicates in found.GroupBy(s => s.Id).Where(g => g.Count() > 1)) {
+                DocManager.Inst.ExecuteCmd(new WarningNotification(
+                    $"singers.duplicate:{duplicates.Key}",
+                    "warnings.singers.duplicate",
+                    "warnings.singers.duplicate.detail",
+                    duplicates.Key,
+                    duplicates.First().Location,
+                    string.Join("\n", duplicates.Skip(1).Select(s => s.Location))));
+            }
         }
 
         public USinger GetSinger(string name) {
-            Log.Information($"Attach singer to track: {name}");
+            Log.Debug("Attach singer to track: {Name}", name);
             name = name.Replace("%VOICE%", "");
             if (Singers.ContainsKey(name)) {
                 return Singers[name];
@@ -61,19 +74,16 @@ namespace OpenUtau.Core {
         }
 
         private void ScheduleReload() {
-            var newCancellation = new CancellationTokenSource();
-            var oldCancellation = Interlocked.Exchange(ref reloadCancellation, newCancellation);
-            if (oldCancellation != null) {
-                oldCancellation.Cancel();
-                oldCancellation.Dispose();
+            var cts = Execution.WorkLanes.SwapCancellation(ref reloadCancellation);
+            _ = ScheduleReloadAsync(cts.Token);
+        }
+
+        private async Task ScheduleReloadAsync(CancellationToken ct) {
+            try {
+                await Task.Delay(200, ct).ConfigureAwait(false);
+                await Execution.AppSession.Current.Lanes.Io.RunAsync(Refresh, ct).ConfigureAwait(false);
+            } catch (OperationCanceledException) {
             }
-            Task.Run(() => {
-                Thread.Sleep(200);
-                if (newCancellation.IsCancellationRequested) {
-                    return;
-                }
-                Refresh();
-            });
         }
 
         private void Refresh() {
@@ -83,9 +93,7 @@ namespace OpenUtau.Core {
             }
             foreach (var singer in singers) {
                 Log.Information($"Reloading {singer.Id}");
-                new Task(() => {
-                    DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, $"Reloading {singer.Id}"));
-                }).Start(DocManager.Inst.MainScheduler);
+                DocManager.Inst.Post(new ProgressBarNotification(0, $"Reloading {singer.Id}"));
                 int retries = 5;
                 while (retries > 0) {
                     retries--;
@@ -102,32 +110,34 @@ namespace OpenUtau.Core {
                     }
                 }
                 Log.Information($"Reloaded {singer.Id}");
-                new Task(() => {
-                    DocManager.Inst.ExecuteCmd(new ProgressBarNotification(0, $"Reloaded {singer.Id}"));
-                    DocManager.Inst.ExecuteCmd(new OtoChangedNotification(external: true));
-                }).Start(DocManager.Inst.MainScheduler);
+                DocManager.Inst.Post(new ProgressBarNotification(0, $"Reloaded {singer.Id}"));
+                DocManager.Inst.Post(new OtoChangedNotification(external: true));
             }
         }
 
         //Check which singers are in use and free memory for those that are not.
         //UI thread only: it mutates the singer map the UI reads.
-        public void ReleaseSingersNotInUse(UProject project) {
-            Util.ThreadGuard.AssertUi();
-            //Check which singers are in use
+        public void ReleaseSingersNotInUse(Doc.ProjectDoc doc) {
+            Execution.ThreadGuard.AssertUi();
             var singersInUse = new HashSet<USinger>();
-            foreach (var track in project.tracks) {
-                var singer = track.Singer;
-                if (singer != null && singer.Found && !singersInUse.Contains(singer)) {
-                    singersInUse.Add(singer);
+            for (int i = 0; i < doc.Tracks.Length; i++) {
+                var singerId = doc.Tracks[i].SingerId;
+                if (!string.IsNullOrEmpty(singerId)) {
+                    var singer = GetSinger(singerId);
+                    if (singer != null && singer.Found) {
+                        singersInUse.Add(singer);
+                    }
                 }
             }
-            //Release singers that are no longer in use
+            ReleaseSingersNotInSet(singersInUse);
+        }
+
+        private void ReleaseSingersNotInSet(HashSet<USinger> singersInUse) {
             foreach (var singer in singersUsed) {
                 if (!singersInUse.Contains(singer)) {
                     singer.FreeMemory();
                 }
             }
-            //Update singers used
             singersUsed = singersInUse;
         }
     }

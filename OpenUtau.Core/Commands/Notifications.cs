@@ -5,10 +5,6 @@ using OpenUtau.Core.Ustx;
 
 namespace OpenUtau.Core {
     public class UNotification : UCommand {
-        public UProject project;
-        public UPart part;
-        public override void Execute() { }
-        public override void Unexecute() { }
         public override string ToString() => "Notification";
     }
 
@@ -92,17 +88,18 @@ namespace OpenUtau.Core {
 
     public class LoadPartNotification : UNotification {
         public readonly int tick;
-        public LoadPartNotification(UPart part, UProject project, int tick) {
-            this.part = part;
-            this.project = project;
+        public readonly Guid PartId;
+        public LoadPartNotification(Guid partId, int tick) {
+            PartId = partId;
             this.tick = tick;
         }
         public override string ToString() => "Load part";
     }
 
     public class LoadProjectNotification : UNotification {
-        public LoadProjectNotification(UProject project) {
-            this.project = project;
+        public readonly Doc.ProjectDoc Project;
+        public LoadProjectNotification(Doc.ProjectDoc project) {
+            Project = project;
         }
         public override string ToString() => "Load project";
     }
@@ -120,9 +117,9 @@ namespace OpenUtau.Core {
     }
 
     public class PhonemizedNotification : UNotification {
-        public readonly UVoicePart part;
-        public PhonemizedNotification(UVoicePart part) {
-            this.part = part;
+        public Guid PartId { get; }
+        public PhonemizedNotification(Guid partId) {
+            PartId = partId;
         }
         public override string ToString() => "Phonemized";
     }
@@ -190,6 +187,77 @@ namespace OpenUtau.Core {
         public override string ToString() => $"Set progress {Progress} {Info}";
     }
 
+    // Notification to update the phrase blocks in PartControl, optional RenderPhrase for exact update.
+    public class PhraseRenderStateNotification : UNotification {
+        public Guid PartId { get; }
+        public RenderPhrase? Phrase { get; }
+        public int StartTick { get; }
+        public int EndTick { get; }
+        public bool Rendered { get; }
+        public override bool Silent => true;
+
+        public PhraseRenderStateNotification(Guid partId, int startTick, int endTick, bool rendered) {
+            PartId = partId;
+            StartTick = startTick;
+            EndTick = endTick;
+            Rendered = rendered;
+        }
+
+        public PhraseRenderStateNotification(Guid partId, RenderPhrase phrase, bool rendered) {
+            PartId = partId;
+            Phrase = phrase;
+            StartTick = phrase.position;
+            EndTick = phrase.end;
+            Rendered = rendered;
+        }
+
+        public override string ToString() => Rendered
+            ? $"Phrase Status | {PartId} {StartTick}-{EndTick} Rendered"
+            : $"Phrase Status | {PartId} {StartTick}-{EndTick} Unrendered";
+    }
+
+    public class RebuildPhraseBlocksNotification : UNotification {
+        public Guid PartId { get; }
+        public override bool Silent => true;
+
+        public RebuildPhraseBlocksNotification(Guid partId) {
+            PartId = partId;
+        }
+
+        public override string ToString() => $"Rebuild phrase blocks | {PartId}";
+    }
+
+    /// <summary>
+    /// A warning that needs the user's attention. DocManager keeps it until a
+    /// <see cref="ClearWarningsNotification"/>; the main window shows a warning sign
+    /// next to the main menu while any are kept. A warning replaces an earlier one
+    /// with the same key, so a check that runs repeatedly doesn't pile up copies.
+    /// Title and detail are string resource keys, formatted with <see cref="Args"/>
+    /// ({0}, {1}, ...) in the UI language.
+    /// </summary>
+    public class WarningNotification : UNotification {
+        public string Key { get; }
+        public string TitleKey { get; }
+        public string? DetailKey { get; }
+        public object[] Args { get; }
+        public WarningNotification(string key, string titleKey, string? detailKey = null, params object[] args) {
+            Key = key;
+            TitleKey = titleKey;
+            DetailKey = detailKey;
+            Args = args;
+        }
+        public override string ToString() => $"Warning: {TitleKey} {string.Join(", ", Args)}";
+    }
+
+    /// <summary>Clears the warning with <paramref name="key"/>, or all warnings when null.</summary>
+    public class ClearWarningsNotification : UNotification {
+        public readonly string? key;
+        public ClearWarningsNotification(string? key = null) {
+            this.key = key;
+        }
+        public override string ToString() => key == null ? "Clear warnings" : $"Clear warning {key}";
+    }
+
     public class VolumeChangeNotification : UNotification {
         public double Volume;
         public int TrackNo;
@@ -225,6 +293,13 @@ namespace OpenUtau.Core {
     public class SingersChangedNotification : UNotification {
         public SingersChangedNotification() { }
         public override string ToString() => "Singers changed.";
+    }
+
+    /// <summary>
+    /// Packages in the Dependencies folder were installed, removed or edited.
+    /// </summary>
+    public class PackagesChangedNotification : UNotification {
+        public override string ToString() => "Packages changed.";
     }
 
     public class SingersRefreshedNotification : UNotification {
@@ -268,19 +343,21 @@ namespace OpenUtau.Core {
     }
 
     public class FocusNoteNotification : UNotification {
-        public readonly UNote note;
-        public FocusNoteNotification(UPart part, UNote note) {
-            this.part = part;
-            this.note = note;
+        public Guid PartId { get; }
+        public Guid NoteId { get; }
+        public FocusNoteNotification(Guid partId, Guid noteId) {
+            PartId = partId;
+            NoteId = noteId;
         }
-        public override string ToString() => $"Focus note {note.lyric} at {note.position}.";
+        public override string ToString() => $"Focus note {NoteId} in part {PartId}.";
     }
 
     public class PreRenderNotification : UNotification {
+        public Guid? PartId { get; }
         public readonly int focusTick;
 
-        public PreRenderNotification(UPart part = null, int focusTick = -1) {
-            this.part = part;
+        public PreRenderNotification(Guid? partId = null, int focusTick = -1) {
+            PartId = partId;
             this.focusTick = focusTick;
         }
 
@@ -288,27 +365,30 @@ namespace OpenUtau.Core {
     }
 
     public class PartRenderedNotification : UNotification {
-        public PartRenderedNotification(UVoicePart part) {
-            this.part = part;
+        public Guid PartId { get; }
+        public PartRenderedNotification(Guid partId) {
+            PartId = partId;
         }
         public override string ToString() => "Part rendered.";
     }
 
     public class RealCurvesUpdatedNotification : UNotification {
+        public Guid PartId { get; }
         public readonly IReadOnlyList<RealCurveUpdate> updates;
         public override bool Silent => true;
-        public RealCurvesUpdatedNotification(UVoicePart part, IReadOnlyList<RealCurveUpdate> updates) {
-            this.part = part;
+        public RealCurvesUpdatedNotification(Guid partId, IReadOnlyList<RealCurveUpdate> updates) {
+            PartId = partId;
             this.updates = updates;
         }
         public override string ToString() => "Real curves updated.";
     }
 
     public class RealCurveCoverageNotification : UNotification {
+        public Guid PartId { get; }
         public readonly IReadOnlyList<(int start, int end)> ranges;
         public override bool Silent => true;
-        public RealCurveCoverageNotification(UVoicePart part, IReadOnlyList<(int start, int end)> ranges) {
-            this.part = part;
+        public RealCurveCoverageNotification(Guid partId, IReadOnlyList<(int start, int end)> ranges) {
+            PartId = partId;
             this.ranges = ranges;
         }
         public override string ToString() => "Real curve coverage.";

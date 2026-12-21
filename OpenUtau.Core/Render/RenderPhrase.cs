@@ -15,6 +15,11 @@ namespace OpenUtau.Core.Render {
         public readonly int tuning;
         public readonly float adjustedTone;
 
+        /// <summary>Index of the note in the part's note list.</summary>
+        public readonly int noteIndex;
+        /// <summary>Part note index of the note this one extends with "+", or -1.</summary>
+        public readonly int extends;
+
         public readonly int position;
         public readonly int duration;
         public readonly int end;
@@ -28,6 +33,8 @@ namespace OpenUtau.Core.Render {
             tone = note.Tone;
             tuning = note.Tuning;
             adjustedTone = note.AdjustedTone;
+            noteIndex = note.Index;
+            extends = note.Extends;
 
             position = partPosition + note.Position - phrasePosition;
             duration = note.Duration;
@@ -54,6 +61,7 @@ namespace OpenUtau.Core.Render {
 
         public readonly string phoneme;
         public readonly int tone;
+        /// <summary>Index of the owning note in the part's note list, or -1.</summary>
         public readonly int noteIndex;
         public readonly double tempo;
         public readonly UTempo[] tempos;
@@ -109,6 +117,7 @@ namespace OpenUtau.Core.Render {
 
             this.phoneme = phoneme.Phoneme;
             tone = phoneme.Tone;
+            noteIndex = phoneme.NoteIndex;
             tempos = phoneme.Tempos;
             tempo = phoneme.Tempo;
             adjustedTempo = phoneme.AdjustedTempo;
@@ -468,8 +477,8 @@ namespace OpenUtau.Core.Render {
             var curves = new List<Tuple<string, float[]>>();
 
             foreach (var descriptor in source.CurveDescriptors) {
-                var curve = source.Curves.FirstOrDefault(c => c.Abbr == descriptor.abbr)
-                    ?? Pipeline.CurveSource.Empty(descriptor.abbr, (int)descriptor.defaultValue, (float)descriptor.min);
+                var curve = source.Curves.FirstOrDefault(c => c.Abbr == descriptor.Abbr)
+                    ?? Pipeline.CurveSource.Empty(descriptor.Abbr, (int)descriptor.DefaultValue, (float)descriptor.Min);
                 Func<float, Pipeline.CurveSource, float> convert = ((x, _) => x);
                 if (curve.Abbr == Format.Ustx.DYN) {
                     convert = ((x, c) => x == c.Min ? 0 : (float)MusicMath.DecibelToLinear(x * 0.1));
@@ -481,7 +490,7 @@ namespace OpenUtau.Core.Render {
                     curveSampled = new float[driven.Length];
                     var shown = new float[driven.Length];
                     for (int i = 0; i < driven.Length; ++i) {
-                        shown[i] = Math.Clamp(driven[i], descriptor.min, descriptor.max);
+                        shown[i] = Math.Clamp(driven[i], descriptor.Min, descriptor.Max);
                         curveSampled[i] = convert(shown[i], curve);
                     }
                     drivenCurveValues ??= new Dictionary<string, float[]>();
@@ -559,7 +568,7 @@ namespace OpenUtau.Core.Render {
         private ulong Hash(bool postEffect) {
             using (var stream = new MemoryStream()) {
                 using (var writer = new BinaryWriter(stream)) {
-                    writer.Write(singer.Id);
+                    writer.Write(singer?.Id ?? string.Empty);
                     writer.Write(renderer?.ToString() ?? "");
                     writer.Write(wavtool ?? "");
                     writer.Write(timeAxis.Timestamp);
@@ -605,17 +614,6 @@ namespace OpenUtau.Core.Render {
             variant.phones = phones;
             variant.hash = src.hash ^ RenderPhone.Oto2HashMask;
             return variant;
-        }
-
-        /// <summary>
-        /// Synchronous snapshot + build, for script and test callers.
-        /// </summary>
-        public static List<RenderPhrase> FromPart(UProject project, UTrack track, UVoicePart part) {
-            var source = Pipeline.PhraseSource.FromPart(project, track, part, 0);
-            if (source == null) {
-                return new List<RenderPhrase>();
-            }
-            return source.BuildPhrases().ToList();
         }
 
         public void AddCacheFile(string file) {
