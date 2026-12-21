@@ -2,6 +2,7 @@ using Avalonia.Media.Imaging;
 using DiscordRPC;
 using OpenUtau.Core;
 using OpenUtau.Core.Ustx;
+using OpenUtau.Core.Doc;
 
 namespace OpenUtauDRPC {
     public class UDiscordRPC : ICmdSubscriber {
@@ -85,21 +86,32 @@ namespace OpenUtauDRPC {
         }
 
         public void OnNext(UCommand cmd, bool isUndo) {
-            if (cmd is LoadPartNotification loadPart) {
-                currentTrack = loadPart.part.trackNo;
-                client.UpdateState($"Editing Track {currentTrack + 1} - {loadPart.part.name}");
-                USinger trackSinger = loadPart.project.tracks[currentTrack].Singer;
-                if (string.IsNullOrEmpty(trackSinger?.Name)) {
+            var doc = DocManager.Inst.ProjectDoc;
+            if (cmd is LoadPartNotification loadPart
+                && doc.TryGetPart(loadPart.PartId, out var part))
+            {
+                currentTrack = part.TrackNo;
+                client.UpdateState($"Editing Track {currentTrack + 1} - {part.Name}");
+                var singerId = doc.GetTrackByNo(currentTrack)?.SingerId;
+                if (string.IsNullOrEmpty(singerId)) {
                     client.UpdateSmallAsset(string.Empty);
                 } else {
-                    UpdateSinger(trackSinger);
+                    UpdateSinger(SingerManager.Inst.GetSinger(singerId));
                 }
             } else if (cmd is TrackChangeSingerCommand singerChange) {
-                if (currentTrack != -1 && currentTrack == singerChange.track.TrackNo) {
-                    UpdateSinger(singerChange.project.tracks[currentTrack].Singer);
+                if (currentTrack != -1 
+                    && doc.TryGetTrack(singerChange.TrackId, out var track)
+                    && currentTrack == track.TrackNo)
+                {
+                    if (string.IsNullOrEmpty(track.SingerId)) {
+                        client.UpdateSmallAsset(string.Empty);
+                    } else {
+                        UpdateSinger(SingerManager.Inst.GetSinger(track.SingerId));
+                    }
                 }
             } else if (cmd is LoadProjectNotification loadProject) {
-                UpdateProject(loadProject.project);
+                var project = MutableProjectBridge.ToMutable(loadProject.Project);
+                UpdateProject(project);
                 client.UpdateState(null);
                 client.UpdateSmallAsset(string.Empty);
             }
